@@ -1,0 +1,12 @@
+[package]
+name = "odia-ibus"
+version = "1.0.0"
+edition = "2021"
+description = "AR Odia Input Tool IBus Engine Library for Linux / Fedora"
+
+[lib]
+name = "odia_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+odia-core = { path = "../odia-core" }

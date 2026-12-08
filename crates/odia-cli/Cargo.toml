@@ -1,0 +1,11 @@
+[package]
+name = "odia-cli"
+version = "1.0.0"
+edition = "2021"
+authors = ["AR Odia Input Tool Contributors"]
+description = "CLI tool and verification test suite for AR Odia Input Tool"
+license = "MIT"
+
+[dependencies]
+odia-core = { path = "../odia-core" }
+

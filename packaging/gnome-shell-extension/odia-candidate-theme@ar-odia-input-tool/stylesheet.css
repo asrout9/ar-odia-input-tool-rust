@@ -1,0 +1,23 @@
+/* GNOME Shell owns the system-wide IBus candidate popup. Keep the rest of the
+ * shell theme untouched and target only its candidate rows. */
+.candidate-popup-content .candidate-box {
+    border-radius: 8px;
+}
+
+.candidate-popup-content .candidate-box:hover {
+    background-color: rgba(34, 197, 94, 0.14);
+}
+
+.candidate-popup-content .candidate-box:selected {
+    background-color: #166534 !important;
+    color: #f0fdf4 !important;
+    border-radius: 8px;
+}
+
+.candidate-popup-content .candidate-box:selected .candidate-index {
+    color: #dcfce7 !important;
+}
+
+.candidate-popup-content .candidate-box:selected .candidate-label {
+    color: #f0fdf4 !important;
+}

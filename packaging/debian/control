@@ -1,0 +1,12 @@
+Package: ar-odia
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: amd64
+Depends: libc6 (>= 2.31), libgtk-3-0 (>= 3.24.0), libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, fonts-noto-core | fonts-orya-extra
+Maintainer: AR Odia Input Tool Contributors <info@odia-input.org>
+Description: High-speed phonetic Odia transliteration desktop editor
+ AR Odia Input Tool is a modern, high-precision phonetic transliteration
+ desktop editor and typing utility for the Odia (ଓଡ଼ିଆ) language, rebuilt
+ in pure Rust with sub-millisecond execution and modern UI.
+

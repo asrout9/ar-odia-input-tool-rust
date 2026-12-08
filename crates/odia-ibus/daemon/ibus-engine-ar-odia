@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# AR Odia Input Tool - IBus Engine Daemon for Fedora / Linux
+# High-Speed Phonetic Transliteration System-Wide Input Method
+# ==============================================================================
+
+import os
+import sys
+import ctypes
+import argparse
+import re
+
+import gi
+gi.require_version('IBus', '1.0')
+from gi.repository import IBus, GLib, GObject
+
+# Odia Punctuation Constants
+DANDA = "।"
+DOUBLE_DANDA = "॥"
+
+def find_library():
+    """Find libodia_engine.so across system and repository locations."""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        "/usr/lib64/libodia_engine.so",
+        "/usr/lib/libodia_engine.so",
+        "/usr/local/lib/libodia_engine.so",
+        "/usr/share/ar-odia/libodia_engine.so",
+        os.path.join(script_dir, "../../../target/release/libodia_engine.so"),
+        os.path.join(script_dir, "../../target/release/libodia_engine.so"),
+        os.path.join(script_dir, "libodia_engine.so"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return os.path.abspath(path)
+    return "libodia_engine.so"
+
+def find_bundle():
+    """Find odia_bundle.bin across system and repository locations."""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        "/usr/share/ar-odia/odia_bundle.bin",
+        "/usr/local/share/ar-odia/odia_bundle.bin",
+        os.path.join(script_dir, "../../../data/odia_bundle.bin"),
+        os.path.join(script_dir, "../../data/odia_bundle.bin"),
+        os.path.join(script_dir, "data/odia_bundle.bin"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return os.path.abspath(path)
+    return None
+
+class OdiaCoreBridge:
+    """CTypes bridge to high-speed Rust odia-core linguistic engine."""
+    def __init__(self):
+        lib_path = find_library()
+        try:
+            self.lib = ctypes.CDLL(lib_path)
+        except OSError as e:
+            sys.stderr.write(f"[ERROR] Failed to load libodia_engine.so: {e}\n")
+            raise
+
+        self.lib.odia_engine_new.argtypes = [ctypes.c_char_p]
+        self.lib.odia_engine_new.restype = ctypes.c_void_p
+
+        self.lib.odia_engine_transliterate.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t
+        ]
+        self.lib.odia_engine_transliterate.restype = ctypes.c_int
+
+        self.lib.odia_engine_record_choice.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        self.lib.odia_engine_record_choice.restype = None
+
+        self.lib.odia_engine_clear_session.argtypes = [ctypes.c_void_p]
+        self.lib.odia_engine_clear_session.restype = None
+
+        self.lib.odia_engine_free.argtypes = [ctypes.c_void_p]
+        self.lib.odia_engine_free.restype = None
+
+        bundle_path = find_bundle()
+        bundle_arg = bundle_path.encode('utf-8') if bundle_path else None
+        self.handle = self.lib.odia_engine_new(bundle_arg)
+        self.buffer = ctypes.create_string_buffer(8192)
+
+    def transliterate(self, word):
+        if not self.handle or not word:
+            return []
+        ret = self.lib.odia_engine_transliterate(
+            self.handle, word.encode('utf-8'), self.buffer, 8192
+        )
+        if ret <= 0:
+            return [word]
+        raw = self.buffer.value.decode('utf-8', errors='replace')
+        return [w for w in raw.split('\t') if w]
+
+    def record_choice(self, input_word, chosen_word):
+        if self.handle:
+            self.lib.odia_engine_record_choice(
+                self.handle, input_word.encode('utf-8'), chosen_word.encode('utf-8')
+            )
+
+    def clear_session(self):
+        if self.handle:
+            self.lib.odia_engine_clear_session(self.handle)
+
+    def __del__(self):
+        if hasattr(self, 'handle') and self.handle:
+            self.lib.odia_engine_free(self.handle)
+            self.handle = None
+
+class ArOdiaEngine(IBus.Engine):
+    __gtype_name__ = 'ArOdiaEngine'
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.core = OdiaCoreBridge()
+        except Exception as e:
+            sys.stderr.write(f"[ERROR] OdiaCoreBridge failed: {e}\n")
+            self.core = None
+
+        self.preedit = ""
+        self.candidates = []
+        self.last_was_danda = False
+
+        self.table = IBus.LookupTable.new(
+            page_size=9,
+            cursor_pos=0,
+            cursor_visible=True,
+            round=True
+        )
+        self.table.set_orientation(IBus.Orientation.VERTICAL)
+
+    def do_focus_in(self):
+        pass
+
+    def do_focus_out(self):
+        if self.preedit:
+            self.commit_selected(suffix="")
+        self.reset_state()
+
+    def do_reset(self):
+        self.reset_state()
+
+    def reset_state(self):
+        self.preedit = ""
+        self.candidates = []
+        self.table.clear()
+        self.hide_lookup_table()
+        self.hide_preedit_text()
+
+    def update_lookup(self):
+        if not self.core or not self.preedit:
+            self.reset_state()
+            return
+
+        self.candidates = self.core.transliterate(self.preedit)
+        if not self.candidates:
+            self.candidates = [self.preedit]
+
+        # 1. Update Preedit (underlined)
+        preedit_text = IBus.Text.new_from_string(self.preedit)
+        preedit_text.append_attribute(
+            IBus.AttrType.UNDERLINE,
+            IBus.AttrUnderline.SINGLE,
+            0,
+            len(self.preedit)
+        )
+        self.update_preedit_text(preedit_text, len(self.preedit), True)
+
+        # 2. Update Candidate Lookup Table
+        self.table.clear()
+        for idx, word in enumerate(self.candidates[:9]):
+            self.table.append_candidate(IBus.Text.new_from_string(word))
+            self.table.set_label(idx, IBus.Text.new_from_string(f"{idx + 1}."))
+
+        self.table.set_cursor_pos(0)
+        self.update_lookup_table(self.table, True)
+
+    def commit_selected(self, suffix=""):
+        if not self.candidates:
+            if self.preedit:
+                self.commit_text(IBus.Text.new_from_string(self.preedit + suffix))
+            self.reset_state()
+            return
+
+        cur_idx = self.table.get_cursor_pos()
+        self.commit_index(cur_idx, suffix)
+
+    def commit_index(self, index, suffix=""):
+        if 0 <= index < len(self.candidates):
+            chosen = self.candidates[index]
+            if self.core and self.preedit:
+                self.core.record_choice(self.preedit, chosen)
+            output = chosen + suffix
+        elif self.preedit:
+            output = self.preedit + suffix
+        else:
+            output = suffix
+
+        if output:
+            self.commit_text(IBus.Text.new_from_string(output))
+        self.reset_state()
+
+    def do_candidate_clicked(self, index, button, state):
+        self.commit_index(index, suffix="")
+
+    def do_process_key_event(self, keyval, keycode, state):
+        # Ignore key release events
+        if state & IBus.ModifierType.RELEASE_MASK:
+            return False
+
+        # Ignore modifier combos (Ctrl+C, Alt+Tab, Super, etc.)
+        ctrl = bool(state & IBus.ModifierType.CONTROL_MASK)
+        alt = bool(state & IBus.ModifierType.MOD1_MASK)
+        super_key = bool(state & IBus.ModifierType.SUPER_MASK)
+        if ctrl or alt or super_key:
+            if self.preedit:
+                self.commit_selected(suffix="")
+            return False
+
+        # 1. Escape -> Cancel
+        if keyval == IBus.KEY_Escape:
+            if self.preedit:
+                self.reset_state()
+                return True
+            return False
+
+        # 2. BackSpace -> Delete last char
+        if keyval == IBus.KEY_BackSpace:
+            if self.preedit:
+                self.preedit = self.preedit[:-1]
+                if self.preedit:
+                    self.update_lookup()
+                else:
+                    self.reset_state()
+                self.last_was_danda = False
+                return True
+            self.last_was_danda = False
+            return False
+
+        # 3. Enter -> Commit without space
+        if keyval in (IBus.KEY_Return, IBus.KEY_KP_Enter):
+            if self.preedit:
+                self.commit_selected(suffix="")
+                self.last_was_danda = False
+                return True
+            self.last_was_danda = False
+            return False
+
+        # 4. Space -> Commit with space
+        if keyval == IBus.KEY_space:
+            if self.preedit:
+                self.commit_selected(suffix=" ")
+                self.last_was_danda = False
+                return True
+            self.last_was_danda = False
+            return False
+
+        # 5. Candidate selection via 1-9 numbers (when composing)
+        if self.preedit:
+            numeric_composition = re.fullmatch(r"\d+(?:\.\d*)?", self.preedit) is not None
+            if numeric_composition and (IBus.KEY_0 <= keyval <= IBus.KEY_9 or IBus.KEY_KP_0 <= keyval <= IBus.KEY_KP_9):
+                ch = IBus.keyval_to_unicode(keyval)
+                if ch and ch.isdigit():
+                    self.preedit += ch
+                    self.update_lookup()
+                    self.last_was_danda = False
+                    return True
+            # Check 1-9 on main row
+            if not numeric_composition and IBus.KEY_1 <= keyval <= IBus.KEY_9:
+                idx = keyval - IBus.KEY_1
+                self.commit_index(idx, suffix="")
+                self.last_was_danda = False
+                return True
+            # Check 1-9 on keypad
+            if not numeric_composition and IBus.KEY_KP_1 <= keyval <= IBus.KEY_KP_9:
+                idx = keyval - IBus.KEY_KP_1
+                self.commit_index(idx, suffix="")
+                self.last_was_danda = False
+                return True
+
+            # 6. Candidate table navigation (Up / Down / PageUp / PageDown)
+            if keyval == IBus.KEY_Down:
+                self.table.cursor_down()
+                self.update_lookup_table(self.table, True)
+                return True
+            if keyval == IBus.KEY_Up:
+                self.table.cursor_up()
+                self.update_lookup_table(self.table, True)
+                return True
+            if keyval == IBus.KEY_Page_Down:
+                self.table.page_down()
+                self.update_lookup_table(self.table, True)
+                return True
+            if keyval == IBus.KEY_Page_Up:
+                self.table.page_up()
+                self.update_lookup_table(self.table, True)
+                return True
+
+            # 7. Period / Punctuation while composing
+            if keyval in (IBus.KEY_period, IBus.KEY_KP_Decimal):
+                if numeric_composition and "." not in self.preedit:
+                    self.preedit += "."
+                    self.update_lookup()
+                    self.last_was_danda = False
+                    return True
+                self.commit_selected(suffix=f" {DANDA} ")
+                self.last_was_danda = True
+                return True
+
+            # Comma, question mark, exclamation
+            if keyval == IBus.KEY_comma:
+                self.commit_selected(suffix=", ")
+                self.last_was_danda = False
+                return True
+            if keyval == IBus.KEY_question:
+                self.commit_selected(suffix="? ")
+                self.last_was_danda = False
+                return True
+            if keyval == IBus.KEY_exclam:
+                self.commit_selected(suffix="! ")
+                self.last_was_danda = False
+                return True
+
+        # 8. Standalone Period -> Odia Danda Conversion (when not composing)
+        if keyval in (IBus.KEY_period, IBus.KEY_KP_Decimal):
+            if self.last_was_danda:
+                # Replace with double danda
+                self.commit_text(IBus.Text.new_from_string(f"\b{DOUBLE_DANDA} "))
+                self.last_was_danda = False
+            else:
+                self.commit_text(IBus.Text.new_from_string(f" {DANDA} "))
+                self.last_was_danda = True
+            return True
+
+        # 9. Printable characters (a-z, A-Z, 0-9, etc.)
+        ch = IBus.keyval_to_unicode(keyval)
+        if ch and ch.isprintable() and not ch.isspace():
+            self.preedit += ch
+            self.update_lookup()
+            self.last_was_danda = False
+            return True
+
+        self.last_was_danda = False
+        return False
+
+def main():
+    parser = argparse.ArgumentParser(description="AR Odia Input Tool IBus Engine")
+    parser.add_argument("--ibus", action="store_true", default=False, help="Run from ibus-daemon")
+    args, _ = parser.parse_known_args()
+
+    IBus.init()
+    bus = IBus.Bus()
+
+    if not bus.is_connected():
+        sys.stderr.write("[ERROR] Cannot connect to IBus daemon.\n")
+        return 1
+
+    factory = IBus.Factory.new(bus.get_connection())
+    factory.add_engine("ar-odia", GObject.type_from_name("ArOdiaEngine"))
+
+    if args.ibus:
+        bus.request_name("org.freedesktop.IBus.ArOdia", 0)
+    else:
+        component = IBus.Component.new(
+            "org.freedesktop.IBus.ArOdia",
+            "AR Odia Input Tool",
+            "1.0.0",
+            "MIT",
+            "AR Contributors",
+            "https://github.com/odia-input-tool",
+            "/usr/libexec/ibus-engine-ar-odia --ibus",
+            "ibus-ar-odia"
+        )
+        engine_desc = IBus.EngineDesc.new(
+            "ar-odia",
+            "Odia (AR Phonetic Transliteration)",
+            "High-speed phonetic Odia transliteration & typing",
+            "or",
+            "MIT",
+            "AR Contributors",
+            "/usr/share/icons/hicolor/scalable/apps/ar-odia.svg",
+            "us"
+        )
+        component.add_engine(engine_desc)
+        bus.register_component(component)
+
+    loop = GLib.MainLoop()
+    try:
+        loop.run()
+    except KeyboardInterrupt:
+        pass
+
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

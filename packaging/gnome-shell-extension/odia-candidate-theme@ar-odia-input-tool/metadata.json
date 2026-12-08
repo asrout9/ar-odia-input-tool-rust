@@ -1,0 +1,6 @@
+{
+  "uuid": "odia-candidate-theme@ar-odia-input-tool",
+  "name": "AR Odia Candidate Popup Theme",
+  "description": "Uses a readable green selection style for the system-wide IBus candidate popup.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"]
+}

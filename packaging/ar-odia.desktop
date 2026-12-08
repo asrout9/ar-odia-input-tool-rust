@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=AR Odia Input Tool
+Name[or]=ଓଡ଼ିଆ ଇନପୁଟ ଟୁଲ
+Comment=Phonetic Odia Transliteration & Desktop Editor
+Comment[or]=ଫୋନେଟିକ୍ ଓଡ଼ିଆ ଟ୍ରାନ୍ସଲିଟରେସନ୍ ଏବଂ ଟାଇପିଂ ଉପକରଣ
+Exec=/usr/bin/ar-odia-app
+Icon=ar-odia
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=odia;oriya;transliteration;input;indic;typing;
+StartupNotify=true
+StartupWMClass=ar-odia-app

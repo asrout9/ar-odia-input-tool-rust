@@ -1,0 +1,9 @@
+[workspace]
+members = [
+    "crates/odia-core",
+    "crates/odia-cli",
+    "crates/odia-desktop",
+    "crates/odia-tsf",
+    "crates/odia-ibus",
+]
+resolver = "2"

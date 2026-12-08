@@ -1,0 +1,13 @@
+[package]
+name = "odia-core"
+version = "1.0.0"
+edition = "2021"
+authors = ["AR Odia Input Tool Contributors"]
+description = "Core linguistic transliteration engine for Odia language"
+license = "MIT"
+
+[dependencies]
+regex = "1.10"
+
+[dev-dependencies]
+
